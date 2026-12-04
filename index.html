@@ -81,6 +81,7 @@
   ms.addEventListener('sourceopen', function () {
     var sb;
     try { sb = ms.addSourceBuffer(TIPO); } catch (e) { fallo(); return; }
+    try { ms.duration = 144.8; } catch (e) {}
 
     function anadir(buf) {
       return new Promise(function (ok, mal) {
