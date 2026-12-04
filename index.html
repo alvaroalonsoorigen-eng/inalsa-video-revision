@@ -33,7 +33,7 @@
     <div class="estado" id="estado">Cargando el vídeo...</div>
   </div>
 
-  <p class="nota"><strong>Sobre esta versión.</strong> Es una copia para revisar el trabajo: va en calidad reducida y con marca de agua. La entrega final se hace sin marca y en alta definición a 60 fotogramas por segundo.</p>
+  <p class="nota"><strong>Sobre esta versión.</strong> Es una copia para revisar el trabajo, en alta definición y con una marca de agua discreta. La entrega final se hace sin marca.</p>
 </main>
 
 <script>
@@ -42,9 +42,12 @@
   var estado = document.getElementById('estado');
   var CARPETA = 'v/';
   var TROZOS = 37;
-  var TIPO = 'video/mp4; codecs="avc1.64001f, mp4a.40.2"';
+  var SEG = 4;
+  var DUR = 144.73;
+  var ADELANTE = 32;
+  var ATRAS = 24;
+  var TIPO = 'video/mp4; codecs="avc1.64002a, mp4a.40.2"';
 
-  // Sin menú de botón derecho ni arrastre sobre el vídeo
   ['contextmenu', 'dragstart'].forEach(function (e) {
     v.addEventListener(e, function (ev) { ev.preventDefault(); });
   });
@@ -54,7 +57,6 @@
     estado.classList.remove('oculto');
     estado.textContent = 'No se ha podido cargar el vídeo. Recarga la página o prueba con otro navegador.';
   }
-
   function nombre(i) {
     var s = String(i);
     while (s.length < 3) s = '0' + s;
@@ -62,15 +64,11 @@
   }
 
   var MS = window.MediaSource || window.ManagedMediaSource;
-
   if (!MS || !MS.isTypeSupported(TIPO)) {
-    // iPhone antiguo: reproducción nativa por trozos
     if (v.canPlayType('application/vnd.apple.mpegurl')) {
       v.src = CARPETA + 'p.m3u8';
       v.addEventListener('error', fallo);
-    } else {
-      fallo();
-    }
+    } else { fallo(); }
     return;
   }
 
@@ -81,35 +79,86 @@
   ms.addEventListener('sourceopen', function () {
     var sb;
     try { sb = ms.addSourceBuffer(TIPO); } catch (e) { fallo(); return; }
-    try { ms.duration = 144.8; } catch (e) {}
+    try { ms.duration = DUR; } catch (e) {}
 
-    function anadir(buf) {
+    var ocupado = false, roto = false, reintentos = 0;
+
+    function espera() {
       return new Promise(function (ok, mal) {
-        function fin() { sb.removeEventListener('updateend', fin); sb.removeEventListener('error', err); ok(); }
-        function err() { sb.removeEventListener('updateend', fin); sb.removeEventListener('error', err); mal(new Error('buffer')); }
+        function fin() { quita(); ok(); }
+        function err() { quita(); mal(new Error('buffer')); }
+        function quita() { sb.removeEventListener('updateend', fin); sb.removeEventListener('error', err); }
         sb.addEventListener('updateend', fin);
         sb.addEventListener('error', err);
-        sb.appendBuffer(buf);
       });
     }
-
+    function anadir(buf) { var p = espera(); sb.appendBuffer(buf); return p; }
+    function borrar(a, b) {
+      if (b <= a) return Promise.resolve();
+      var p = espera(); sb.remove(a, b); return p;
+    }
     function bajar(f) {
       return fetch(CARPETA + f).then(function (r) {
         if (!r.ok) throw new Error('red');
         return r.arrayBuffer();
       });
     }
+    function tiene(i) {
+      var m = Math.min(i * SEG + SEG / 2, DUR - 0.2);
+      var r = sb.buffered;
+      for (var k = 0; k < r.length; k++) if (r.start(k) <= m && m <= r.end(k)) return true;
+      return false;
+    }
+    function siguiente() {
+      var t = v.currentTime;
+      var i0 = Math.max(0, Math.min(TROZOS - 1, Math.floor(t / SEG)));
+      var i1 = Math.min(TROZOS - 1, Math.floor((t + ADELANTE) / SEG));
+      for (var i = i0; i <= i1; i++) if (!tiene(i)) return i;
+      return -1;
+    }
+    function limpiar() {
+      var t = v.currentTime, r = sb.buffered;
+      if (r.length && r.start(0) < t - ATRAS - SEG) return borrar(0, t - ATRAS);
+      return Promise.resolve();
+    }
+    function limpiarDelante() {
+      var t = v.currentTime;
+      return borrar(0, Math.max(0, t - 6)).then(function () {
+        return borrar(t + ADELANTE + SEG, DUR + 10);
+      });
+    }
 
-    var lista = ['i.mp4'];
-    for (var i = 0; i < TROZOS; i++) lista.push(nombre(i));
+    function bomba() {
+      if (ocupado || roto || sb.updating) return;
+      var i = siguiente();
+      if (i < 0) return;
+      ocupado = true;
+      bajar(nombre(i)).then(function (buf) {
+        return limpiar().then(function () { return anadir(buf); }).catch(function (e) {
+          if (e && e.name === 'QuotaExceededError' && reintentos < 3) {
+            reintentos++;
+            return limpiarDelante().then(function () { return anadir(buf); });
+          }
+          throw e;
+        });
+      }).then(function () {
+        reintentos = 0;
+        ocupado = false;
+        if (i === TROZOS - 1 && ms.readyState === 'open' && !sb.updating) {
+          try { ms.endOfStream(); } catch (e) {}
+        }
+        bomba();
+      }).catch(function () {
+        ocupado = false;
+        if (v.error) { roto = true; fallo(); return; }
+        setTimeout(bomba, 1500);
+      });
+    }
 
-    var cadena = Promise.resolve();
-    lista.forEach(function (f) {
-      cadena = cadena.then(function () { return bajar(f); }).then(anadir);
-    });
-    cadena.then(function () {
-      if (ms.readyState === 'open') ms.endOfStream();
-    }).catch(fallo);
+    ocupado = true;
+    bajar('i.mp4').then(anadir).then(function () { ocupado = false; bomba(); }).catch(fallo);
+    ['timeupdate', 'seeking', 'waiting', 'play'].forEach(function (e) { v.addEventListener(e, bomba); });
+    setInterval(bomba, 1000);
   }, { once: true });
 })();
 </script>
