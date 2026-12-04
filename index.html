@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>Grupo Inalsa: vídeo corporativo (versión de revisión)</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#f6f7f9;color:#1b2430;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  main{max-width:1100px;margin:0 auto;padding:40px 20px 56px}
+  .etq{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#1f5fbf;font-weight:600;margin:0 0 10px}
+  h1{font-size:clamp(24px,4vw,36px);line-height:1.15;margin:0 0 10px;font-weight:700}
+  p.sub{margin:0 0 26px;color:#55606e;font-size:16px;line-height:1.5;max-width:720px}
+  .marco{position:relative;background:#0b0f16;border-radius:14px;overflow:hidden;box-shadow:0 14px 40px rgba(20,30,50,.16);aspect-ratio:16/9}
+  video{display:block;width:100%;height:100%;background:#0b0f16}
+  .estado{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#dfe6ef;font-size:15px;pointer-events:none;text-align:center;padding:20px}
+  .estado.oculto{display:none}
+  .nota{margin:22px 0 0;padding:16px 18px;background:#fff;border:1px solid #e3e7ec;border-radius:12px;color:#55606e;font-size:14px;line-height:1.55}
+  .nota strong{color:#1b2430}
+</style>
+</head>
+<body>
+<main>
+  <p class="etq">Versión de revisión</p>
+  <h1>Grupo Inalsa: vídeo corporativo</h1>
+  <p class="sub">Vídeo de 2 minutos y 25 segundos. Súbele el volumen: lleva locución y música.</p>
+
+  <div class="marco">
+    <video id="v" controls playsinline preload="metadata"
+           controlslist="nodownload noplaybackrate noremoteplayback"
+           disablepictureinpicture disableremoteplayback></video>
+    <div class="estado" id="estado">Cargando el vídeo...</div>
+  </div>
+
+  <p class="nota"><strong>Sobre esta versión.</strong> Es una copia para revisar el trabajo: va en calidad reducida y con marca de agua. La entrega final se hace sin marca y en alta definición a 60 fotogramas por segundo.</p>
+</main>
+
+<script>
+(function () {
+  var v = document.getElementById('v');
+  var estado = document.getElementById('estado');
+  var CARPETA = 'v/';
+  var TROZOS = 37;
+  var TIPO = 'video/mp4; codecs="avc1.64001f, mp4a.40.2"';
+
+  // Sin menú de botón derecho ni arrastre sobre el vídeo
+  ['contextmenu', 'dragstart'].forEach(function (e) {
+    v.addEventListener(e, function (ev) { ev.preventDefault(); });
+  });
+  v.addEventListener('loadeddata', function () { estado.classList.add('oculto'); });
+
+  function fallo() {
+    estado.classList.remove('oculto');
+    estado.textContent = 'No se ha podido cargar el vídeo. Recarga la página o prueba con otro navegador.';
+  }
+
+  function nombre(i) {
+    var s = String(i);
+    while (s.length < 3) s = '0' + s;
+    return 's' + s + '.m4s';
+  }
+
+  var MS = window.MediaSource || window.ManagedMediaSource;
+
+  if (!MS || !MS.isTypeSupported(TIPO)) {
+    // iPhone antiguo: reproducción nativa por trozos
+    if (v.canPlayType('application/vnd.apple.mpegurl')) {
+      v.src = CARPETA + 'p.m3u8';
+      v.addEventListener('error', fallo);
+    } else {
+      fallo();
+    }
+    return;
+  }
+
+  var ms = new MS();
+  if (window.ManagedMediaSource && MS === window.ManagedMediaSource) v.disableRemotePlayback = true;
+  v.src = URL.createObjectURL(ms);
+
+  ms.addEventListener('sourceopen', function () {
+    var sb;
+    try { sb = ms.addSourceBuffer(TIPO); } catch (e) { fallo(); return; }
+
+    function anadir(buf) {
+      return new Promise(function (ok, mal) {
+        function fin() { sb.removeEventListener('updateend', fin); sb.removeEventListener('error', err); ok(); }
+        function err() { sb.removeEventListener('updateend', fin); sb.removeEventListener('error', err); mal(new Error('buffer')); }
+        sb.addEventListener('updateend', fin);
+        sb.addEventListener('error', err);
+        sb.appendBuffer(buf);
+      });
+    }
+
+    function bajar(f) {
+      return fetch(CARPETA + f).then(function (r) {
+        if (!r.ok) throw new Error('red');
+        return r.arrayBuffer();
+      });
+    }
+
+    var lista = ['i.mp4'];
+    for (var i = 0; i < TROZOS; i++) lista.push(nombre(i));
+
+    var cadena = Promise.resolve();
+    lista.forEach(function (f) {
+      cadena = cadena.then(function () { return bajar(f); }).then(anadir);
+    });
+    cadena.then(function () {
+      if (ms.readyState === 'open') ms.endOfStream();
+    }).catch(fallo);
+  }, { once: true });
+})();
+</script>
+</body>
+</html>
